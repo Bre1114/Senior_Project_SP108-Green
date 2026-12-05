@@ -4,7 +4,6 @@ import xml.etree.ElementTree as ET
 
 #for the openVAS scans
 FULL_AND_FAST = '31aecbae-e999-4c7d-ba29-07d11b9b0eaf'
-PORT_LIST = '730ef368-57e2-11e1-a90f-406186ea4fc5'
 SCANNER = '08b69003-5fc2-4037-a479-93b440211c73'
 
 # OpenVAS commands for VM
@@ -30,10 +29,34 @@ def gvm_command(connection, ssh_password, gvm_password, xml):
     return root
 
 # Starts openVAS scan
-def start_scan(connection, ssh_password, gvm_password, target):
+def start_scan(connection, ssh_password, gvm_password, target, ports):
+    # Get TCP and UDP ports found by Nmap used to shorten scan times
+    tcp_ports = []
+    udp_ports = []
+
+    for port in ports:
+        number, protocol = port['port'].split('/')
+
+        if protocol == 'tcp':
+            tcp_ports.append(number)
+        elif protocol == 'udp':
+            udp_ports.append(number)
+
+    port_ranges = []
+
+    if tcp_ports:
+        port_ranges.append('T:' + ','.join(tcp_ports))
+
+    if udp_ports:
+        port_ranges.append('U:' + ','.join(udp_ports))
+
+    port_range = ','.join(port_ranges)
+
+    if not port_range:
+        raise RuntimeError('Nmap found no ports to scan.')
     target_xml = ('<create_target><name>ASM ' + target + ' ' + str(int(time.time())) +
                   '</name><hosts>' + target + '</hosts>' +
-                  '<port_list id="' + PORT_LIST + '"/>' +
+                  '<port_range>' + port_range + '</port_range>' +
                   '<alive_tests>Consider Alive</alive_tests></create_target>')
     created = gvm_command(connection, ssh_password, gvm_password, target_xml)
     target_id = created.get('id')

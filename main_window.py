@@ -69,7 +69,7 @@ def create_window(window):
     def table(parent, columns):
         frame = tk.Frame(parent, bg=BACKGROUND)
         frame.pack(fill='both', expand=True)
-        view = ttk.Treeview(frame, columns=columns, show='headings')
+        view = ttk.Treeview(frame, columns=columns, show='headings', height=5)
         for column in columns:
             view.heading(column, text=column)
             view.column(column, width=155, minwidth=100)
@@ -103,9 +103,93 @@ def create_window(window):
             show_history()
         elif page == 'Export Results':
             show_export()
+        elif page == 'Compare Scans':
+            show_compare()
         else:
             show_settings()
+    # Compare saved scans function
+    def show_compare():
+        title('Compare Scans')
+        scans = database.get_scans()
 
+        choices = []
+        for scan in scans:
+            choices.append(str(scan['id']) + ' | ' + scan['date']
+                           + ' | ' + scan['target'])
+
+        text(content, 'Select Previous Scan:', 12, True).pack(anchor='w', pady=5)
+
+        first = ttk.Combobox(content, values=choices, state='readonly')
+        first.pack(fill='x', pady=5)
+
+        text(content, 'Select Newer Scan:', 12, True).pack(anchor='w', pady=5)
+
+        second = ttk.Combobox(content, values=choices, state='readonly')
+        second.pack(fill='x', pady=5)
+
+        def compare():
+            if first.current() == -1 or second.current() == -1:
+                messagebox.showinfo('Compare Scans', 'Select two scans.')
+                return
+
+            old = scans[first.current()]
+            new = scans[second.current()]
+
+            if old['id'] >= new['id']:
+                messagebox.showinfo('Compare Scans', 'Select an older scan first.')
+                return
+
+            if old['target'] != new['target']:
+                messagebox.showinfo('Compare Scans', 'Select scans with the same target.')
+                return
+
+            old_ports = {p['port'] for p in old['ports']}
+            new_ports = {p['port'] for p in new['ports']}
+
+            added = new_ports - old_ports
+            removed = old_ports - new_ports
+
+            results.delete('1.0', 'end')
+
+            results.insert('end', 'Target: ' + old['target'] + '\n\n')
+            results.insert('end', 'New Ports: ' + (', '.join(sorted(added)) or 'None') + '\n')
+            results.insert('end', 'Removed Ports: ' + (', '.join(sorted(removed)) or 'None') + '\n')
+            results.insert('end', 'Unchanged Ports: ' + str(len(old_ports & new_ports)) + '\n\n')
+
+            results.insert('end', 'Previous Open Ports: ' + str(len(old_ports)) + '\n')
+            results.insert('end', 'New Open Ports: ' + str(len(new_ports)) + '\n\n')
+
+            if old['openvas_status'] == 'Completed' and new['openvas_status'] == 'Completed':
+
+                old_findings = {f['name'] + ' | ' + f['port'] for f in old['findings']}
+                new_findings = {f['name'] + ' | ' + f['port'] for f in new['findings']}
+
+                added_findings = new_findings - old_findings
+                removed_findings = old_findings - new_findings
+
+                results.insert('end', '\nSecurity Findings\n')
+                results.insert('end', 'Previous Findings: ' + str(len(old['findings'])) + '\n')
+                results.insert('end', 'New Findings: ' + str(len(new['findings'])) + '\n')
+
+                results.insert('end', '\nNew Vulnerabilities:\n')
+                results.insert('end', '\n'.join(sorted(added_findings)) or 'None')
+
+                results.insert('end', '\n\nRemoved Vulnerabilities:\n')
+                results.insert('end', '\n'.join(sorted(removed_findings)) or 'None')
+
+                results.insert('end', '\n\nUnchanged Vulnerabilities: ')
+                results.insert('end', str(len(old_findings & new_findings)))
+
+            else:
+                results.insert('end', '\nSecurity findings could not be compared.')
+
+        button(content, 'Compare Scans', compare).pack(anchor='e', pady=10)
+
+        text(content, 'Comparison Results', 16, True).pack(anchor='w', pady=5)
+
+        results = tk.Text(content, bg=PANEL, fg=TEXT_WHITE,
+                          font=('Arial', 12), height=10, wrap='word')
+        results.pack(fill='both', expand=True)
     def title(words):
         text(content, words, 20, True).pack(anchor='w', pady=(2, 12))
 # Show a previous scan on dashboard screen
@@ -174,7 +258,7 @@ def create_window(window):
                     window.after(0, lambda: status.set('Running OpenVAS...'))
                     try:
                         task_id, report_id = openvas.start_scan(
-                            connection, ssh_pass, gvm_pass, target)
+                            connection, ssh_pass, gvm_pass, target, ports)
                         #Checking OpenVAS progress during scan
                         for number in range(720):
                             state, progress = openvas.scan_status(
@@ -329,7 +413,7 @@ def create_window(window):
         search_box.bind('<KeyRelease>', update_rows)
         update_rows()
         bottom = tk.Frame(content, bg=BACKGROUND)
-        bottom.pack(fill='x', pady=12)
+        bottom.pack(side='bottom', fill='x', pady=12)
         text(bottom, 'Previous Scan:').pack(side='left')
         scans = database.get_scans()
         labels = [str(s['id']) + ' - ' + s['date'] + ' - ' + s['target'] for s in scans]
@@ -350,6 +434,8 @@ def create_window(window):
             status.set('Results cleared (history is saved)')
             show_page('Dashboard')
         button(bottom, 'Clear Results', clear_results, 'Danger.TButton').pack(side='right')
+        view.master.pack_forget()
+        view.master.pack(fill='both', expand=True)
 # Scan history tab shows all saved scans
     def show_history():
         title('Scan History')
@@ -378,8 +464,16 @@ def create_window(window):
         options = tk.Frame(content, bg=PANEL, padx=16, pady=12)
         options.pack(fill='both', expand=True)
         text(options, 'Select one, some, or all scans', 15, True).pack(anchor='w', pady=8)
-        checks = tk.Frame(options, bg=PANEL)
-        checks.pack(fill='both', expand=True)
+        #Scrollable scan list to make sure all saved scans fit on screen
+        canvas = tk.Canvas(options, bg=PANEL, height=200, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(options, command=canvas.yview)
+
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        checks = tk.Frame(canvas, bg=PANEL)
+        canvas.create_window((0, 0), window=checks, anchor='nw')
+
+        checks.bind('<Configure>', lambda e: canvas.configure(scrollregion=canvas.bbox('all')))
         for scan in scans:
             checked = tk.BooleanVar(value=False)
             selected[scan['id']] = checked
@@ -391,9 +485,15 @@ def create_window(window):
         def select_all():
             for checked in selected.values():
                 checked.set(True)
-        button(options, 'Select All', select_all).pack(anchor='w', pady=6)
+
+        button(options, 'Select All', select_all).pack(side='bottom', anchor='w', pady=6)
+
+        scrollbar.pack(side='right', fill='y')
+        canvas.pack(fill='both', expand=True)
         bottom = tk.Frame(content, bg=BACKGROUND)
-        bottom.pack(fill='x', pady=12)
+        bottom.pack(side='bottom', fill='x', pady=12)
+        options.pack_forget()
+        options.pack(fill='both', expand=True)
         text(bottom, 'Format:').pack(side='left')
         file_format = tk.StringVar(value='CSV')
         ttk.Combobox(bottom, textvariable=file_format, state='readonly',
@@ -511,7 +611,7 @@ def create_window(window):
         button(delete_panel, 'Delete Selected Scan', delete_selected,
                'Danger.TButton').pack(anchor='e', pady=8)
 
-    for name in ['Dashboard', 'Scan History', 'Export Results', 'Settings']:
+    for name in ['Dashboard', 'Scan History', 'Export Results', 'Compare Scans', 'Settings']:
         tabs[name] = button(nav, name, lambda page=name: show_page(page), 'Neutral.TButton')
         tabs[name].pack(side='left', padx=5)
     show_page('Dashboard')
